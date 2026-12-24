@@ -1,0 +1,33 @@
+const assert=require('node:assert/strict');
+const {parsePolytech,normalizeGroup,PAIR_TIMES}=require(process.argv[2]+'/src/lib/mospolytech.js');
+const handler=require(process.argv[2]+'/api/mospolytech.js').default;
+const {onRequest}=require(process.argv[2]+'/functions/api/mospolytech.js');
+const example=require('./polytech-example.json');
+const first=parsePolytech(example,'241-171');
+assert.deepEqual(first.rows.map(x=>x.draft.start_date),['2026-09-07','2026-09-12','2026-09-14','2026-09-21']);
+assert.equal(first.rows[1].draft.start_time,'19:30');assert.equal(first.rows[1].draft.end_time,'21:00');assert.equal(first.rows[0].draft.class_number,1);assert.equal(first.rows[0].draft.room,'А-101');assert.equal(first.rows[0].draft.teacher,'Пример преподавателя');assert.equal(first.rows[0].draft.description,'Лекция');
+const changed=structuredClone(example);changed.grid['1']['1'][0].auditories=[{title:'А-999'}];changed.grid['1']['1'][0].teacher='Замена';
+const second=parsePolytech(changed,'241-171');assert.equal(second.rows[0].external_key,first.rows[0].external_key);assert.equal(second.rows[0].draft.room,'А-999');assert.equal(second.rows[0].draft.teacher,'Замена');
+const moved=structuredClone(example);moved.grid['2']=moved.grid['1'];delete moved.grid['1'];assert.notEqual(parsePolytech(moved,'241-171').rows[0].external_key,first.rows[0].external_key);
+assert.equal(normalizeGroup(' 241–171 '),'241-171');assert.throws(()=>normalizeGroup('https://foo'));assert.throws(()=>parsePolytech(example,'999-999'));assert.throws(()=>parsePolytech({grid:{}},'241-171'));assert.throws(()=>parsePolytech({grid:{1:{1:[{sbj:'x',df:'31.02.2026',dt:'01.03.2026'}]}}},'241-171'));
+assert.equal(PAIR_TIMES.length,7);
+const {planLocalSchedule}=require(process.argv[2]+'/src/lib/local.js');
+let id=0;const makeId=()=>String(++id);const window={from:first.from,to:first.to};
+const stored=planLocalSchedule([],'local','source',first.rows,window,makeId);stored[0].attendance={imported:'present'};stored[1].attendance={imported:'absent'};
+const personal={...stored[0],id:'personal',source_key:null,external_key:null,kind:'event'};const history={...stored[0],id:'history',start_date:'2026-03-02',end_date:'2026-03-02',external_key:'history'};
+const updates=planLocalSchedule([...stored,personal,history],'local','source',second.rows,window,makeId);
+assert.equal(updates.length,4);assert.equal(updates[0].id,stored[0].id);assert.deepEqual(updates[0].attendance,{imported:'present'});assert.deepEqual(updates[1].attendance,{imported:'absent'});assert.equal(updates[0].room,'А-999');assert.equal(id,4);assert.ok(!updates.some(x=>x.id==='personal'||x.id==='history'));
+const removed=planLocalSchedule(stored,'local','source',second.rows.slice(1),window,makeId);assert.equal(removed[0].cancelled,true);assert.deepEqual(removed[0].attendance,{imported:'present'});
+const restored=planLocalSchedule(removed,'local','source',second.rows,window,makeId);assert.equal(restored[0].cancelled,false);assert.equal(restored[0].id,stored[0].id);assert.deepEqual(restored[0].attendance,{imported:'present'});
+
+(async()=>{let calls=0;const old=global.fetch;try{
+ const run=async(req)=>{let code,body;const headers={};const res={setHeader(k,v){headers[k]=v},status(c){code=c;return this},json(b){body=b}};await handler(req,res);return {code,body,headers};};
+ global.fetch=async (url,options)=>{calls++;assert.equal(url.href,'https://rasp.dmami.ru/site/group?group=241-171&session=0');assert.equal(options.headers['X-Requested-With'],'XMLHttpRequest');assert.equal(options.headers.Referer,'https://rasp.dmami.ru/?241-171');return new Response(JSON.stringify(example));};
+ assert.equal((await run({method:'GET',query:{group:'241-171'}})).code,200);assert.equal((await run({method:'GET',query:{group:'http://evil'}})).code,400);assert.equal((await run({method:'POST',query:{group:'241-171'}})).code,405);assert.equal(calls,1);
+ const cf=await onRequest({request:new Request('https://note.pages.dev/api/mospolytech?group=241-171')});assert.equal(cf.status,200);assert.equal(cf.headers.get('cache-control'),'no-store');assert.deepEqual(await cf.json(),example);assert.equal((await onRequest({request:new Request('https://note.pages.dev/api/mospolytech')})).status,400);assert.equal((await onRequest({request:new Request('https://note.pages.dev/api/mospolytech?group=241-171',{method:'POST'})})).status,405);
+ global.fetch=async()=>new Response(JSON.stringify({message:'Не нашлось расписание для группы'}));assert.equal((await run({method:'GET',query:{group:'241-171'}})).code,404);
+ global.fetch=async()=>new Response('<html>error</html>');assert.equal((await run({method:'GET',query:{group:'241-171'}})).code,502);
+ global.fetch=async()=>{throw Error('offline')};assert.equal((await run({method:'GET',query:{group:'241-171'}})).code,502);
+ global.fetch=async()=>new Response('x'.repeat(2_000_001));assert.equal((await onRequest({request:new Request('https://note.pages.dev/api/mospolytech?group=241-171')})).status,502);
+ console.log('PASS: Cloudflare Pages direct handler and Vercel adapter / Polytech dates / bells / fields / stable identity / moves / validation / API success and errors');
+ }finally{global.fetch=old;}})().catch(e=>{console.error(e);process.exitCode=1;});

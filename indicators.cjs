@@ -1,0 +1,21 @@
+const assert=require('node:assert/strict');
+const {dayIndicators,noteCategory,noteKinds,graphiteColor}=require(process.argv[2]+'/indicators.js');
+const {occurrences,viewRange}=require(process.argv[2]+'/schedule.js');
+const day='2026-12-23';
+const base={id:'n',user_id:'local',title:'',content:'',entry_date:day,tags:[],is_pinned:false,created_at:'',updated_at:'',deleted_at:null,note_checklist_items:[],note_photos:[]};
+const both={...base,category:'plain',note_checklist_items:[{}],note_photos:[{}]};
+assert.deepEqual(noteKinds(both),['plain','checklist','photo']);
+assert.equal(noteCategory({...both,category:undefined}),'checklist');
+assert.deepEqual(noteKinds({...base,category:'journal'}),['journal']);
+const event={id:'e',user_id:'local',title:'Class',description:'',start_date:'2026-12-16',end_date:'2026-12-16',start_time:'09:00',end_time:'10:30',all_day:false,kind:'class',color:'#162848',completed:false,repeat_mode:'weekly',repeat_days:[3],attendance:{[day]:'present'}};
+const personal={...event,id:'p',kind:'event',start_date:day,end_date:day,repeat_mode:'none'};
+const lessons=[event,{...event,id:'absent',attendance:{[day]:'absent'}},{...event,id:'unmarked',attendance:{}},{...event,id:'cancelled',cancelled:true},personal];
+const all=occurrences(lessons,...viewRange(day,'month'));
+assert.deepEqual(dayIndicators(all,[both,{...base,id:'j',category:'journal'},{...base,id:'deleted',deleted_at:day},{...base,id:'other',entry_date:'2026-12-24'}],day),{present:1,absent:1,unmarked:1,personal:1,notes:[{kind:'plain',count:1},{kind:'checklist',count:1},{kind:'photo',count:1},{kind:'journal',count:1}]});
+assert.equal(dayIndicators(all,[base],'2026-12-24').notes.length,0);
+assert.equal(dayIndicators(all,[{...both,note_checklist_items:[],note_photos:[]}],day).notes.length,1);
+assert.equal(dayIndicators(all,[{...base,entry_date:'2026-12-24'}],day).notes.length,0);
+assert.deepEqual(viewRange(day,'day'),[day,day]);assert.deepEqual(viewRange(day,'week'),['2026-12-21','2026-12-27']);
+assert.deepEqual(viewRange(day,'month'),['2026-11-30','2027-01-10']);
+for(const color of ['#0A1020','#162848','#24395d','#3A6090','#5f7fa5','#90A8C0','#cdd9e7','#E8EEF4','#303030']){const c=graphiteColor(color);assert.match(c.background,/^#([0-9a-f]{2})\1\1$/);const channel=parseInt(c.background.slice(1,3),16)/255;const l=channel<=.04045?channel/12.92:((channel+.055)/1.055)**2.4;const ink=c.foreground==='#ffffff'?1:((20/255+.055)/1.055)**2.4;assert.ok((Math.max(l,ink)+.05)/(Math.min(l,ink)+.05)>=4.5,`${color}: ${JSON.stringify(c)}`);}
+console.log('PASS: note category fallback / mixed content / deleted notes / date changes / attendance indicators / date ranges / grayscale contrast');

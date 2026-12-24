@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict');
+const {attendanceReport,moscowNow}=require(process.argv[2]+'/attendance.js');
+const e={id:'a',user_id:'u',title:'Математика',description:'',start_date:'2026-12-01',end_date:'2026-12-01',start_time:'09:00',end_time:'10:30',all_day:false,kind:'class',color:'#162848',completed:false,attendance:{single:'present'}};
+const events=[e,{...e,id:'b',title:' математика ',start_date:'2026-12-15',end_date:'2026-12-15',attendance:{single:'absent'}},{...e,id:'c',start_date:'2026-12-22',end_date:'2026-12-22',attendance:{}},{...e,id:'future',start_date:'2027-01-05',end_date:'2027-01-05',attendance:{}},{...e,id:'cancelled',cancelled:true},{...e,id:'personal',kind:'event'},{...e,id:'repeat',title:'Физика',start_date:'2026-12-01',end_date:'2026-12-01',repeat_mode:'weekly',repeat_days:[2],repeat_until:'2026-12-29',attendance:{'2026-12-01':'present','2026-12-08':'absent'}}];
+const now=new Date('2026-12-15T07:31:00Z');
+assert.deepEqual(moscowNow(now),{day:'2026-12-15',time:'10:31'});
+let r=attendanceReport(events,'all',now);assert.deepEqual(r.summary,{present:2,absent:2,unmarked:5,total:9,percent:22});assert.equal(r.subjects.length,2);assert.equal(r.subjects[0].rows.length,4);
+r=attendanceReport(events,'month',now);assert.equal(r.summary.total,8);assert.equal(r.summary.percent,25);
+r=attendanceReport(events,'past',now);assert.deepEqual(r.summary,{present:2,absent:2,unmarked:1,total:5,percent:40});
+assert.equal(attendanceReport(events,'past',new Date('2026-12-15T07:29:00Z')).summary.total,3);
+assert.equal(attendanceReport([],'all',now).summary.percent,null);
+const changed=events.map(x=>x.id==='c'?{...x,attendance:{single:'present'}}:x);assert.equal(attendanceReport(changed,'all',now).summary.present,3);
+const imported={...e,id:'import',source_key:'source',external_key:'key',attendance:{imported:'absent'}};assert.equal(attendanceReport([imported],'all',now).summary.absent,1);
+const indefinite={...events.at(-1),repeat_until:null};assert.equal(attendanceReport([indefinite],'all',now).summary.total,3);assert.equal(attendanceReport([indefinite],'month',now).summary.total,5);
+console.log('PASS: attendance totals / grouping / dates / periods / cancelled / recurring / imported / updates / Moscow time');
